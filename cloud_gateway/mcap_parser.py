@@ -409,6 +409,8 @@ class PurePythonMcapReader:
         metadata = {}
         messages_by_topic: Dict[str, List[Dict[str, Any]]] = {}
         channel_id_to_topic: Dict[int, str] = {}
+        channel_id_to_schema: Dict[int, str] = {}
+        schema_id_to_name: Dict[int, str] = {}
 
         with open(file_path, "rb") as f:
             magic = f.read(8)
@@ -425,24 +427,36 @@ class PurePythonMcapReader:
                 if len(payload) < record_len:
                     break
 
-                if opcode == cls.OP_CHANNEL:
+                if opcode == cls.OP_SCHEMA and len(payload) >= 6:
+                    s_id, name_len = struct.unpack("<HI", payload[:6])
+                    s_name = payload[6:6 + name_len].decode("utf-8", errors="ignore")
+                    schema_id_to_name[s_id] = s_name
+
+                elif opcode == cls.OP_CHANNEL and len(payload) >= 8:
                     ch_id, schema_id, topic_len = struct.unpack("<HHI", payload[:8])
-                    topic = payload[8:8 + topic_len].decode("utf-8")
+                    topic = payload[8:8 + topic_len].decode("utf-8", errors="ignore")
                     channel_id_to_topic[ch_id] = topic
+                    channel_id_to_schema[ch_id] = schema_id_to_name.get(schema_id, "")
                     if topic not in messages_by_topic:
                         messages_by_topic[topic] = []
 
-                elif opcode == cls.OP_MESSAGE:
+                elif opcode == cls.OP_MESSAGE and len(payload) >= 22:
                     ch_id, seq, log_time_ns, pub_time_ns = struct.unpack("<HIQQ", payload[:22])
                     msg_data_bytes = payload[22:]
                     topic = channel_id_to_topic.get(ch_id, f"channel_{ch_id}")
                     if topic not in messages_by_topic:
                         messages_by_topic[topic] = []
 
-                    try:
-                        parsed_msg = json.loads(msg_data_bytes.decode("utf-8"))
-                    except Exception:
-                        parsed_msg = {"raw_bytes_len": len(msg_data_bytes)}
+                    parsed_msg = None
+                    if msg_data_bytes[:4] == b"\x00\x01\x00\x00":
+                        s_name = channel_id_to_schema.get(ch_id, topic)
+                        parsed_msg = Ros2CdrDeserializer.deserialize(s_name, msg_data_bytes)
+
+                    if parsed_msg is None:
+                        try:
+                            parsed_msg = json.loads(msg_data_bytes.decode("utf-8"))
+                        except Exception:
+                            parsed_msg = {"raw_bytes_len": len(msg_data_bytes)}
 
                     messages_by_topic[topic].append({
                         "timestamp_ns": log_time_ns,

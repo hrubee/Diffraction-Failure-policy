@@ -223,15 +223,17 @@ class DynamicSafetyGovernor:
         d_stop = v * t_latency + v^2 / (2 * a_braking)
         where a_braking is physically capped by mu * g.
         """
-        if velocity_ms <= 0.001:
+        v_abs = abs(velocity_ms)
+        if v_abs <= 0.001 or math.isnan(v_abs):
             return 0.0
 
         mu = max(0.05, friction_mu)
         max_phys_decel = mu * self.GRAVITY_MS2
         effective_decel = min(max_phys_decel, decel_limit_ms2) if decel_limit_ms2 else max_phys_decel
+        effective_decel = max(0.1, effective_decel)
 
-        reaction_dist = velocity_ms * self.latency_s
-        braking_dist = (velocity_ms ** 2) / (2.0 * effective_decel)
+        reaction_dist = v_abs * self.latency_s
+        braking_dist = (v_abs ** 2) / (2.0 * effective_decel)
         return reaction_dist + braking_dist
 
     def calculate_max_safe_speed(
@@ -251,7 +253,7 @@ class DynamicSafetyGovernor:
         mu = max(0.05, friction_mu)
         a = mu * self.GRAVITY_MS2
         term = (a * self.latency_s) ** 2 + 2.0 * a * usable_distance
-        v_max = -a * self.latency_s + math.sqrt(term)
+        v_max = -a * self.latency_s + math.sqrt(max(0.0, term))
         return max(0.0, v_max)
 
     def calculate_max_angular_velocity(

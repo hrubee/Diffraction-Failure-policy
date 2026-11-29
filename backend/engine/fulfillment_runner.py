@@ -29,12 +29,19 @@ SAMPLE_URDFS_DIR = "./storage/sample_urdfs"
 _executor = ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2)), thread_name_prefix="fulfillment_worker")
 
 
+def _get_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    return conn
+
+
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     os.makedirs(DELIVERABLES_DIR, exist_ok=True)
     os.makedirs(SAMPLE_URDFS_DIR, exist_ok=True)
     
-    with sqlite3.connect(DB_PATH) as conn:
+    with _get_db() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS fulfillment_jobs (
                 id TEXT PRIMARY KEY,
@@ -62,7 +69,7 @@ def init_db():
 
 def get_job_record(job_id: str) -> Optional[Dict[str, Any]]:
     init_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with _get_db() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM fulfillment_jobs WHERE id = ?", (job_id,))
@@ -74,7 +81,7 @@ def get_job_record(job_id: str) -> Optional[Dict[str, Any]]:
 
 def list_job_records() -> List[Dict[str, Any]]:
     init_db()
-    with sqlite3.connect(DB_PATH) as conn:
+    with _get_db() as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute("SELECT * FROM fulfillment_jobs ORDER BY created_at DESC")
@@ -87,7 +94,7 @@ def update_job_record(job_id: str, **kwargs):
     set_clauses = [f"{k} = ?" for k in kwargs.keys()]
     values = list(kwargs.values()) + [job_id]
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with _get_db() as conn:
         conn.execute(
             f"UPDATE fulfillment_jobs SET {', '.join(set_clauses)} WHERE id = ?",
             values
@@ -129,7 +136,7 @@ def create_fulfillment_job(
         "updated_at": time.time(),
     }
 
-    with sqlite3.connect(DB_PATH) as conn:
+    with _get_db() as conn:
         conn.execute("""
             INSERT OR REPLACE INTO fulfillment_jobs (
                 id, name, client_name, robot_name, urdf_path,

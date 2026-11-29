@@ -464,12 +464,42 @@ async def upload_telemetry_mcap(
     incident_id = os.path.splitext(clean_filename)[0]
 
     trajectory_points = []
-    odom_msgs = parsed.messages_by_topic.get("/odom", [])
+    ODOM_CANDIDATES = [
+        "/odom",
+        "/wheel_odom",
+        "/direct_laser_odometry/odom",
+        "/diff_drive_controller/odom",
+        "/base_controller/odom",
+        "/odometry/filtered",
+        "/odom_filtered",
+        "/robot_pose",
+        "/odom_rf2o",
+    ]
+    odom_msgs = []
+    for cand in ODOM_CANDIDATES:
+        if cand in parsed.messages_by_topic and parsed.messages_by_topic[cand]:
+            odom_msgs = parsed.messages_by_topic[cand]
+            break
+    if not odom_msgs:
+        for t, msgs in parsed.messages_by_topic.items():
+            if ("odom" in t.lower() or "pose" in t.lower()) and msgs:
+                odom_msgs = msgs
+                break
+
     for msg in odom_msgs:
         data = msg.get("data", {})
         c_pose = data.get("current_pose")
         if isinstance(c_pose, dict) and "x" in c_pose and "y" in c_pose:
             trajectory_points.append({"x": round(float(c_pose["x"]), 3), "y": round(float(c_pose["y"]), 3)})
+        elif isinstance(data.get("pose"), dict):
+            pose_dict = data["pose"]
+            pos = pose_dict.get("position") if isinstance(pose_dict.get("position"), dict) else (
+                pose_dict.get("pose", {}).get("position") if isinstance(pose_dict.get("pose"), dict) else None
+            )
+            if pos and "x" in pos and "y" in pos:
+                trajectory_points.append({"x": round(float(pos["x"]), 3), "y": round(float(pos["y"]), 3)})
+        elif "x" in data and "y" in data:
+            trajectory_points.append({"x": round(float(data["x"]), 3), "y": round(float(data["y"]), 3)})
 
     inc_record = {
         "incident_id": incident_id,

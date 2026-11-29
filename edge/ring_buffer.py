@@ -75,11 +75,27 @@ class CircularRingBuffer:
         )
 
         with self._lock:
-            self._buffer.append(msg)
+            latest_ts = self._buffer[-1].timestamp_ns if self._buffer else timestamp_ns
+            cutoff_ns = latest_ts - self.duration_ns
+
+            # Reject packets that are already expired before arrival
+            if self._buffer and timestamp_ns < cutoff_ns:
+                return
+
+            # Insert maintaining strict chronological ordering
+            if not self._buffer or timestamp_ns >= self._buffer[-1].timestamp_ns:
+                self._buffer.append(msg)
+            else:
+                idx = len(self._buffer) - 1
+                while idx >= 0 and self._buffer[idx].timestamp_ns > timestamp_ns:
+                    idx -= 1
+                self._buffer.insert(idx + 1, msg)
+
             self.current_ram_bytes += real_size
 
             # Evict messages older than duration_seconds
-            cutoff_ns = timestamp_ns - self.duration_ns
+            latest_ts = self._buffer[-1].timestamp_ns
+            cutoff_ns = latest_ts - self.duration_ns
             while self._buffer and self._buffer[0].timestamp_ns < cutoff_ns:
                 evicted = self._buffer.popleft()
                 self.current_ram_bytes -= evicted.size_bytes
@@ -88,6 +104,10 @@ class CircularRingBuffer:
             while self._buffer and self.current_ram_bytes > self.max_ram_bytes:
                 evicted = self._buffer.popleft()
                 self.current_ram_bytes -= evicted.size_bytes
+
+            self.current_ram_bytes = max(0, self.current_ram_bytes)
+            if not self._buffer:
+                self.current_ram_bytes = 0
 
     def get_window(self, start_ns: int, end_ns: int) -> List[BufferedMessage]:
         """Extract a frozen temporal window of messages."""

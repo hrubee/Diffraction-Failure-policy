@@ -150,14 +150,14 @@ class DifferentiableRobotDynamics(nn.Module):
         dynamic_normal_factor = torch.clamp(cos_pitch - sin_pitch - load_transfer, 0.35, 1.35)
         max_tire_accel = friction_factor * self.GRAVITY_MS2 * dynamic_normal_factor
 
-        # 4. Smooth Differentiable Deceleration Clamping
-        # When braking (raw_dv < 0), deceleration is physically capped by surface friction
-        # We use a smooth hyperbolic tangent soft-clip to maintain nonzero gradients everywhere
-        dv = torch.where(
-            raw_dv < 0.0,
-            - max_tire_accel * torch.tanh(torch.abs(raw_dv) / (max_tire_accel + 1e-6)),
-            raw_dv
-        )
+        # 4. Smooth Differentiable Braking Clamping (Direction-Invariant: Forward & Reverse)
+        # When braking (|v_cmd| < |v_act| or v_act * raw_dv < 0), deceleration is physically
+        # capped by surface friction (mu * g * N). Motor acceleration is governed by actuator tau.
+        is_braking = (v_act * raw_dv < 0.0) | ((abs_v > 0.05) & (torch.abs(v_cmd) < abs_v))
+        v_sign = torch.sign(v_act)
+        v_sign = torch.where(v_sign == 0.0, torch.sign(raw_dv), v_sign)
+        braking_dv = - v_sign * max_tire_accel * torch.tanh(torch.abs(raw_dv) / (max_tire_accel + 1e-6))
+        dv = torch.where(is_braking, braking_dv, raw_dv)
 
         # 5. Viscous rolling resistance loss
         dv = dv - self.viscous_damping * v_act
@@ -326,6 +326,7 @@ class DifferentiablePhysicsSysID:
 
         best_loss = float("inf")
         best_states = None
+        best_state_dict = None
 
         for it in range(self.max_adam_iterations):
             optimizer_adam.zero_grad()
@@ -335,9 +336,10 @@ class DifferentiablePhysicsSysID:
             optimizer_adam.step()
             scheduler.step()
 
-            if loss.item() < best_loss:
+            if loss.item() < best_loss and not torch.isnan(loss):
                 best_loss = loss.item()
                 best_states = pred_states
+                best_state_dict = {k: v.clone() for k, v in model.state_dict().items()}
 
         # Stage 2: L-BFGS Precision Refinement
         optimizer_lbfgs = optim.LBFGS(
@@ -351,16 +353,29 @@ class DifferentiablePhysicsSysID:
         def closure():
             optimizer_lbfgs.zero_grad()
             l, _ = compute_loss()
+            if torch.isnan(l):
+                return torch.tensor(1e6, requires_grad=True, device=self.device)
             l.backward()
             return l
 
         try:
             optimizer_lbfgs.step(closure)
+            post_loss, post_states = compute_loss()
+            if torch.isnan(post_loss) or post_loss.item() > best_loss * 2.0:
+                if best_state_dict is not None:
+                    model.load_state_dict(best_state_dict)
+            else:
+                best_states = post_states
+                best_loss = post_loss.item()
         except Exception:
-            # If line search fails, fallback to best Adam result
-            pass
+            # If line search fails or MPS operation throws, safely restore best Adam parameters
+            if best_state_dict is not None:
+                model.load_state_dict(best_state_dict)
 
         final_loss, final_states = compute_loss()
+        if torch.isnan(final_loss) and best_state_dict is not None:
+            model.load_state_dict(best_state_dict)
+            final_loss, final_states = compute_loss()
         comp_time = (time.perf_counter() - start_time) * 1000.0
 
         # Compute R-squared fit on velocity profile

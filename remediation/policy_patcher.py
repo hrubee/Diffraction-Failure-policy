@@ -193,8 +193,8 @@ speed_filter_costmap:
       # Geofenced low-friction caution zone polygon
       zone_polygon: {poly_str}
       # Dynamic speed limit inside caution zone (derated for safe stopping)
-      speed_limit_percentage: {round((max_speed_ms / 1.2) * 100.0, 1)}
-      absolute_max_speed_mps: {max_speed_ms}
+      speed_limit_percentage: {min(100.0, max(5.0, round((max_speed_ms / 1.2) * 100.0, 1)))}
+      absolute_max_speed_mps: {max(0.1, max_speed_ms)}
 """
 
     def _generate_nav2_controller_patch(
@@ -203,7 +203,7 @@ speed_filter_costmap:
         max_speed_ms: float,
         min_friction_mu: float,
     ) -> str:
-        safe_decel = round(min_friction_mu * 9.80665 * 0.80, 2)
+        safe_decel = max(0.20, round(min_friction_mu * 9.80665 * 0.80, 2))
         return f"""# ==============================================================================
 # DIFFRACTION FIRMWARE PATCH: NAV2 CONTROLLER SERVER PARAMETERS
 # Target Asset: {robot_id} | Verified Friction Floor: μ >= {min_friction_mu}

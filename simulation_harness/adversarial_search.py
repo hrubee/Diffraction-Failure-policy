@@ -126,6 +126,8 @@ class BehavioralArchive:
 
     def sample_elite(self, rng: random.Random) -> EliteIndividual:
         """Samples a random elite individual from the populated archive."""
+        if not self.grid:
+            raise ValueError("Cannot sample elite from empty BehavioralArchive.")
         return rng.choice(list(self.grid.values()))
 
     def get_occupants(self) -> List[EliteIndividual]:
@@ -480,7 +482,7 @@ class MapElitesAdversarialSearch:
         else:
             max_safe_glare = 0.80
 
-        coverage_ratio = len(occupants) / float(self.archive.total_cells)
+        coverage_ratio = len(occupants) / float(max(1, self.archive.total_cells))
 
         return MapElitesSearchResult(
             total_evaluations=eval_count,

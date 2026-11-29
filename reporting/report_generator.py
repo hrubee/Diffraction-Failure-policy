@@ -48,8 +48,9 @@ class SafetyReportGenerator:
         )
 
         # Failure breakdown rows
+        total_eval = max(1, verdict.total_scenarios_evaluated)
         breakdown_rows = "".join(
-            f"<tr><td><code>{html.escape(str(cause))}</code></td><td style='text-align:right;'><strong>{count}</strong></td><td style='text-align:right;'>{round((count/verdict.total_scenarios_evaluated)*100, 1)}%</td></tr>"
+            f"<tr><td><code>{html.escape(str(cause))}</code></td><td style='text-align:right;'><strong>{count}</strong></td><td style='text-align:right;'>{round((count/total_eval)*100, 1)}%</td></tr>"
             for cause, count in verdict.failure_breakdown.items()
         )
 

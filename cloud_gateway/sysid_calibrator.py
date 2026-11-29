@@ -102,13 +102,15 @@ class SysIDCalibrator:
                 if accel < 0:
                     decelerations.append(abs(accel))
 
-        peak_decel = max(decelerations) if decelerations else 1.5
+        valid_decelerations = [d for d in decelerations if 0.05 <= d <= 50.0 and not math.isnan(d)]
+        peak_decel = max(valid_decelerations) if valid_decelerations else 1.5
         median_latency = sorted(latencies_ms)[len(latencies_ms) // 2] if latencies_ms else 50.0
 
-        # 3. Kinematic Wheel Slip Ratio
-        # Slip S = (V_commanded - V_actual) / V_commanded
-        max_vel = max(velocities) if velocities else 0.8
-        min_vel = min(velocities) if velocities else 0.2
+        # 3. Kinematic Wheel Slip Ratio (Direction-Invariant / Reverse & Forward)
+        # Slip S = (|V_max| - |V_min|) / |V_max|
+        abs_velocities = [abs(v) for v in velocities if not math.isnan(v)]
+        max_vel = max(abs_velocities) if abs_velocities else 0.8
+        min_vel = min(abs_velocities) if abs_velocities else 0.2
         if max_vel > 0.05:
             observed_slip = min(1.0, max(0.0, (max_vel - min_vel) / max_vel))
         else:
@@ -215,9 +217,10 @@ class SysIDCalibrator:
                     "/mobile_base_controller/cmd_vel",
                 ]
                 cmd_timeline = []
+                messages_dict = getattr(incident, "messages_by_topic", {}) or {}
                 for c in CMD_VEL_CANDIDATES:
-                    if c in incident.channels and len(incident.channels[c]) > 0:
-                        for cm in incident.channels[c]:
+                    if c in messages_dict and len(messages_dict[c]) > 0:
+                        for cm in messages_dict[c]:
                             ct = cm.get("timestamp_ns", 0) / 1e9
                             cd = cm.get("data", {})
                             if isinstance(cd, dict):
@@ -239,9 +242,9 @@ class SysIDCalibrator:
                 
                 # Pre-calculate baseline cruise velocity before incident trigger
                 non_zero_speeds = [
-                    float(m.get("data", {}).get("linear_velocity", 0.0))
+                    abs(float(m.get("data", {}).get("linear_velocity", 0.0)))
                     for m in odom_msgs
-                    if float(m.get("data", {}).get("linear_velocity", 0.0)) > 0.05
+                    if abs(float(m.get("data", {}).get("linear_velocity", 0.0))) > 0.05
                 ]
                 baseline_cruise = float(np.median(non_zero_speeds)) if non_zero_speeds else 0.5
                 trig_s = 0.0
@@ -254,7 +257,18 @@ class SysIDCalibrator:
                 for msg in odom_msgs:
                     t_val = msg.get("timestamp_ns", 0) / 1e9
                     d = msg.get("data", {})
-                    curr_p = d.get("current_pose", {})
+                    curr_p = d.get("current_pose")
+                    if not isinstance(curr_p, dict) or "x" not in curr_p:
+                        pose_obj = d.get("pose", {})
+                        if isinstance(pose_obj, dict):
+                            pos = pose_obj.get("position") if isinstance(pose_obj.get("position"), dict) else (
+                                pose_obj.get("pose", {}).get("position") if isinstance(pose_obj.get("pose"), dict) else None
+                            )
+                            if pos and isinstance(pos, dict):
+                                curr_p = {"x": pos.get("x", 0.0), "y": pos.get("y", 0.0), "yaw": 0.0}
+                    if not isinstance(curr_p, dict):
+                        curr_p = {"x": d.get("x", 0.0), "y": d.get("y", 0.0), "yaw": d.get("yaw", 0.0)}
+
                     targ_p = d.get("target_pose", {})
                     obs_x.append(float(curr_p.get("x", 0.0)))
                     obs_y.append(float(curr_p.get("y", 0.0)))
@@ -280,7 +294,8 @@ class SysIDCalibrator:
                     else:
                         cmd_v.append(baseline_cruise)
 
-                if max(obs_v) > 0.05 and len(ts_list) == len(obs_x):
+                max_observed_speed = max([abs(v) for v in obs_v]) if obs_v else 0.0
+                if max_observed_speed > 0.05 and len(ts_list) == len(obs_x):
                     optimizer = DifferentiablePhysicsSysID(device="cpu", max_adam_iterations=20, max_lbfgs_iterations=4)
                     diff_res = optimizer.fit_from_telemetry(
                         timestamps_s=ts_list,
@@ -360,6 +375,9 @@ class SysIDCalibrator:
             robot_kinematics=robot_kinematics,
             differentiable_sysid_result=diff_result_dict,
         )
+
+    # Class-level backwards compatibility alias
+    calibrate_from_incident = analyze_incident
 
     @classmethod
     def _fallback_profile(cls, reason: str) -> SysIDProfile:

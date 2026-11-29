@@ -22,7 +22,8 @@ def _init_gpu_worker_db():
     try:
         import sqlite3
         os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=30.0) as conn:
+            conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS gpu_workers (
                     worker_id TEXT PRIMARY KEY,
@@ -47,7 +48,7 @@ def _sync_worker_to_db(w: Dict[str, Any]):
     try:
         import sqlite3
         _init_gpu_worker_db()
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(DB_PATH, timeout=30.0) as conn:
             conn.execute("""
                 INSERT OR REPLACE INTO gpu_workers (
                     worker_id, hostname, gpu_name, vram_gb, driver_version,
@@ -122,7 +123,7 @@ class GpuWorkerBridge:
             try:
                 import sqlite3
                 _init_gpu_worker_db()
-                with sqlite3.connect(DB_PATH) as conn:
+                with sqlite3.connect(DB_PATH, timeout=30.0) as conn:
                     conn.row_factory = sqlite3.Row
                     cur = conn.execute("SELECT * FROM gpu_workers WHERE last_heartbeat > ?", (now - 60.0,))
                     for row in cur.fetchall():

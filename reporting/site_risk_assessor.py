@@ -151,8 +151,7 @@ class SiteRiskAssessor:
                 <td style="text-align:right; font-family:monospace;">μ = {z.calibrated_friction_mu:.2f}</td>
                 <td style="text-align:right; font-family:monospace;">{z.recommended_speed_limit_ms:.2f} m/s</td>
                 <td style="text-align:center;">
-                    <span style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:12px; font-family:monospace; "
-                          style="background:{'#ecfdf5' if z.compliance_status=='COMPLIANT' else ('#fffbeb' if z.compliance_status=='CONDITIONAL' else '#fef2f2')}; color:{'#059669' if z.compliance_status=='COMPLIANT' else ('#d97706' if z.compliance_status=='CONDITIONAL' else '#dc2626')};">
+                    <span style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:12px; font-family:monospace; background:{'#ecfdf5' if z.compliance_status=='COMPLIANT' else ('#fffbeb' if z.compliance_status=='CONDITIONAL' else '#fef2f2')}; color:{'#059669' if z.compliance_status=='COMPLIANT' else ('#d97706' if z.compliance_status=='CONDITIONAL' else '#dc2626')}; display:inline-block;">
                         {z.compliance_status}
                     </span>
                 </td>
