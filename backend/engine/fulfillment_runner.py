@@ -25,8 +25,8 @@ DB_PATH = "./storage/fulfillment_jobs.db"
 DELIVERABLES_DIR = "./storage/studio_deliverables"
 SAMPLE_URDFS_DIR = "./storage/sample_urdfs"
 
-# Conservative single-worker pool to guarantee zero interference with neighbor processes
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fulfillment_worker")
+# Multi-worker thread pool for concurrent asynchronous audit and packaging jobs
+_executor = ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2)), thread_name_prefix="fulfillment_worker")
 
 
 def init_db():

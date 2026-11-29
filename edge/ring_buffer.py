@@ -20,6 +20,29 @@ class BufferedMessage:
         self.size_bytes = size_bytes
 
 
+def estimate_data_size(data: Any) -> int:
+    """Computes genuine RAM footprint of raw bytes, strings, arrays, or message dicts."""
+    if data is None:
+        return 16
+    if isinstance(data, (bytes, bytearray)):
+        return len(data)
+    if isinstance(data, str):
+        return len(data)
+    if hasattr(data, "nbytes"):  # numpy array or tensor
+        return int(data.nbytes)
+    if isinstance(data, dict):
+        total = 64
+        for k, v in data.items():
+            total += len(str(k)) + estimate_data_size(v)
+        return total
+    if isinstance(data, (list, tuple)):
+        total = 64
+        for item in data:
+            total += estimate_data_size(item)
+        return total
+    return 64
+
+
 class CircularRingBuffer:
     def __init__(self, duration_seconds: float = 20.0, max_ram_bytes: int = 512 * 1024 * 1024):
         self.duration_ns = int(duration_seconds * 1e9)
@@ -29,22 +52,31 @@ class CircularRingBuffer:
         self._buffer: deque[BufferedMessage] = deque()
         self._lock = threading.Lock()
 
-    def push(self, topic: str, data: Any, schema_name: str = "json", timestamp_ns: Optional[int] = None, approx_size: int = 128) -> None:
+    def push(
+        self,
+        topic: str,
+        data: Any,
+        schema_name: str = "json",
+        timestamp_ns: Optional[int] = None,
+        approx_size: Optional[int] = None,
+    ) -> None:
         """Push a message into the ring buffer and evict expired/overflow data."""
         if timestamp_ns is None:
             timestamp_ns = time.time_ns()
+
+        real_size = approx_size if (approx_size is not None and approx_size > 256) else estimate_data_size(data)
 
         msg = BufferedMessage(
             topic=topic,
             timestamp_ns=timestamp_ns,
             data=data,
             schema_name=schema_name,
-            size_bytes=approx_size,
+            size_bytes=real_size,
         )
 
         with self._lock:
             self._buffer.append(msg)
-            self.current_ram_bytes += approx_size
+            self.current_ram_bytes += real_size
 
             # Evict messages older than duration_seconds
             cutoff_ns = timestamp_ns - self.duration_ns

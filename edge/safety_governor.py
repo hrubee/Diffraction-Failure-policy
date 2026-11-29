@@ -378,15 +378,26 @@ class DynamicSafetyGovernor:
             effective_latency_s=tau_s,
         )
 
-        # 4. Formulate & Solve Quadratic Program (CBF-QP)
+        # 4. Formulate & Solve Quadratic Program (CBF-QP) with Dynamic Slew-Rate Limits
+        # Enforces rate-of-change constraints to prevent infinite torque steps that break tire adhesion
+        dynamic_u_lb = self.u_lb.copy()
+        dynamic_u_ub = self.u_ub.copy()
+        if current_linear_vel is not None and abs(curr_v) > 0.05:
+            dt_step = max(0.02, self.actuator_tau_s)
+            a_slew_max = effective_mu * self.GRAVITY_MS2 * 1.5
+            dynamic_u_lb[0] = max(self.u_lb[0], curr_v - a_slew_max * dt_step)
+            dynamic_u_ub[0] = min(self.u_ub[0], curr_v + a_slew_max * dt_step)
+            if h_val <= 0.04:
+                dynamic_u_lb[0] = min(dynamic_u_lb[0], 0.0)
+
         u_des = np.array([cmd_linear_vel, cmd_angular_vel], dtype=np.float64)
         u_safe, slack_xi, active_idx, success = self.solver.solve_2d_cbf(
             u_des=u_des,
             Q=self.Q,
             A_ineq=A_cbf,
             b_ineq=b_cbf,
-            u_lb=self.u_lb,
-            u_ub=self.u_ub,
+            u_lb=dynamic_u_lb,
+            u_ub=dynamic_u_ub,
         )
 
         safe_v = float(u_safe[0])

@@ -53,6 +53,27 @@ def test_ros2_cdr_deserializer():
     assert res_twist["linear"]["x"] == 0.5
     assert res_twist["angular"]["z"] == 0.25
 
+    # 3. Test sensor_msgs/msg/LaserScan
+    # header: sec=10, nsec=20, flen=5, "laser\0", pad 2 bytes
+    header_bytes = struct.pack("<iII", 10, 20, 6) + b"laser\0\0\0"
+    scan_meta = struct.pack("<7f", -1.57, 1.57, 0.01, 0.0, 0.05, 0.1, 25.0)
+    ranges_data = struct.pack("<I4f", 4, 1.2, 0.85, 3.4, 5.0)
+    raw_scan = bytes([0, 1, 0, 0]) + header_bytes + scan_meta + ranges_data
+    res_scan = Ros2CdrDeserializer.deserialize(raw_scan, "sensor_msgs/msg/LaserScan")
+    assert res_scan is not None
+    assert res_scan["range_max"] == 25.0
+    assert res_scan["min_clearance_m"] == 0.85
+
+    # 4. Test sensor_msgs/msg/JointState
+    joint_header = struct.pack("<iII", 1, 5, 5) + b"base\0\0\0\0"
+    names_block = struct.pack("<II", 1, 8) + b"wheel_l\0"
+    pos_block = struct.pack("<Id", 1, 3.14159)
+    raw_joint = bytes([0, 1, 0, 0]) + joint_header + names_block + pos_block
+    res_joint = Ros2CdrDeserializer.deserialize(raw_joint, "sensor_msgs/msg/JointState")
+    assert res_joint is not None
+    assert "wheel_l" in res_joint["name"]
+    assert len(res_joint["position"]) == 1
+
 
 def test_real_world_robot_failure_mcap_ground_truth():
     import time

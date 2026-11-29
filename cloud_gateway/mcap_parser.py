@@ -28,6 +28,13 @@ class Ros2CdrDeserializer:
     Decodes std_msgs/Bool, rcl_interfaces/Log, nav_msgs/Odometry, geometry_msgs/Twist,
     and sensor_msgs/Imu without requiring a native ROS 2 runtime.
     """
+    @staticmethod
+    def _align(idx: int, align: int) -> int:
+        """OMG-CDR v1 calculates field alignment relative to encapsulation header (byte 4)."""
+        rel = idx - 4
+        rem = rel % align
+        return idx if rem == 0 else idx + (align - rem)
+
     @classmethod
     def deserialize(cls, arg1: Any, arg2: Any) -> Optional[Dict[str, Any]]:
         if isinstance(arg1, (bytes, bytearray)):
@@ -134,21 +141,123 @@ class Ros2CdrDeserializer:
         # 5. sensor_msgs/msg/Imu
         if "Imu" in schema_name:
             if len(data) >= 100:
-                # header (4 + 8 + frame_id)
                 idx = 4 + 8
                 flen = struct.unpack("<I", data[idx:idx + 4])[0]
                 idx += 4 + flen
                 if idx % 4 != 0:
                     idx += (4 - (idx % 4))
-                qx, qy, qz, qw = struct.unpack("<4d", data[idx:idx + 32])
-                idx += 32 + 72  # 9 doubles orient cov
-                wx, wy, wz = struct.unpack("<3d", data[idx:idx + 24])
-                idx += 24 + 72  # 9 doubles ang vel cov
-                ax, ay, az = struct.unpack("<3d", data[idx:idx + 24])
+                if idx + 32 + 72 + 24 + 72 + 24 <= len(data):
+                    qx, qy, qz, qw = struct.unpack("<4d", data[idx:idx + 32])
+                    idx += 32 + 72  # 9 doubles orient cov
+                    wx, wy, wz = struct.unpack("<3d", data[idx:idx + 24])
+                    idx += 24 + 72  # 9 doubles ang vel cov
+                    ax, ay, az = struct.unpack("<3d", data[idx:idx + 24])
+                    return {
+                        "orientation": {"x": qx, "y": qy, "z": qz, "w": qw},
+                        "angular_velocity": {"x": wx, "y": wy, "z": wz},
+                        "linear_acceleration": {"x": ax, "y": ay, "z": az},
+                    }
+
+        # 6. geometry_msgs/msg/TwistStamped
+        if "TwistStamped" in schema_name:
+            if len(data) >= 64:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4 + flen
+                if idx % 8 != 0:
+                    idx += (8 - (idx % 8))
+                if idx + 48 <= len(data):
+                    vx, vy, vz, wx, wy, wz = struct.unpack("<6d", data[idx:idx + 48])
+                    return {
+                        "header": {"stamp": {"sec": sec, "nanosec": nanosec}},
+                        "twist": {"linear": {"x": vx, "y": vy, "z": vz}, "angular": {"x": wx, "y": wy, "z": wz}},
+                        "linear_velocity": math.hypot(vx, vy),
+                    }
+
+        # 7. sensor_msgs/msg/LaserScan
+        if "LaserScan" in schema_name or "scan" in schema_name.lower():
+            if len(data) >= 56:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4
+                frame_id = data[idx:idx + max(0, flen - 1)].decode("utf-8", errors="ignore")
+                idx += flen
+                if idx % 4 != 0:
+                    idx += (4 - (idx % 4))
+                if idx + 28 <= len(data):
+                    angle_min, angle_max, angle_inc, time_inc, scan_time, r_min, r_max = struct.unpack("<7f", data[idx:idx + 28])
+                    idx += 28
+                    min_dist = r_max
+                    beam_count = 0
+                    if idx + 4 <= len(data):
+                        r_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                        idx += 4
+                        beam_count = r_count
+                        if r_count > 0 and idx + r_count * 4 <= len(data):
+                            raw_ranges = struct.unpack(f"<{r_count}f", data[idx:idx + r_count * 4])
+                            valid = [r for r in raw_ranges if r_min <= r <= r_max and not math.isnan(r)]
+                            if valid:
+                                min_dist = min(valid)
+                    return {
+                        "header": {"stamp": {"sec": sec, "nanosec": nanosec}, "frame_id": frame_id},
+                        "angle_min": angle_min, "angle_max": angle_max, "angle_increment": angle_inc,
+                        "range_min": r_min, "range_max": r_max,
+                        "min_clearance_m": round(float(min_dist), 3),
+                        "beam_count": beam_count,
+                    }
+
+        # 8. sensor_msgs/msg/JointState
+        if "JointState" in schema_name:
+            if len(data) >= 24:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4
+                frame_id = data[idx:idx + max(0, flen - 1)].decode("utf-8", errors="ignore")
+                idx += flen
+                idx = cls._align(idx, 4)
+                names = []
+                if idx + 4 <= len(data):
+                    n_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                    idx += 4
+                    for _ in range(min(n_count, 64)):
+                        if idx + 4 > len(data):
+                            break
+                        slen = struct.unpack("<I", data[idx:idx + 4])[0]
+                        idx += 4
+                        if idx + slen > len(data):
+                            break
+                        names.append(data[idx:idx + max(0, slen - 1)].decode("utf-8", errors="ignore"))
+                        idx += slen
+                        idx = cls._align(idx, 4)
+                positions = []
+                idx = cls._align(idx, 4)
+                if idx + 4 <= len(data):
+                    p_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                    idx += 4
+                    idx = cls._align(idx, 8)
+                    if p_count > 0 and idx + p_count * 8 <= len(data):
+                        positions = list(struct.unpack(f"<{p_count}d", data[idx:idx + p_count * 8]))
+                        idx += p_count * 8
+                velocities = []
+                idx = cls._align(idx, 4)
+                if idx + 4 <= len(data):
+                    v_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                    idx += 4
+                    idx = cls._align(idx, 8)
+                    if v_count > 0 and idx + v_count * 8 <= len(data):
+                        velocities = list(struct.unpack(f"<{v_count}d", data[idx:idx + v_count * 8]))
+                        idx += v_count * 8
                 return {
-                    "orientation": {"x": qx, "y": qy, "z": qz, "w": qw},
-                    "angular_velocity": {"x": wx, "y": wy, "z": wz},
-                    "linear_acceleration": {"x": ax, "y": ay, "z": az},
+                    "header": {"stamp": {"sec": sec, "nanosec": nanosec}, "frame_id": frame_id},
+                    "name": names,
+                    "position": positions,
+                    "velocity": velocities,
                 }
 
         return None

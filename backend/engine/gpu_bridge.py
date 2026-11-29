@@ -12,14 +12,62 @@ from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger("diffraction.gpu_bridge")
 
-# In-memory registry of active GPU worker nodes
+# In-memory registry of active GPU worker nodes backed by persistent SQLite storage
 ACTIVE_GPU_WORKERS: Dict[str, Dict[str, Any]] = {}
 GPU_JOB_QUEUE: List[Dict[str, Any]] = []
+DB_PATH = "./storage/fulfillment_jobs.db"
+
+
+def _init_gpu_worker_db():
+    try:
+        import sqlite3
+        os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS gpu_workers (
+                    worker_id TEXT PRIMARY KEY,
+                    hostname TEXT,
+                    gpu_name TEXT,
+                    vram_gb REAL,
+                    driver_version TEXT,
+                    cuda_version TEXT,
+                    isaac_sim_available INTEGER,
+                    status TEXT,
+                    current_job_id TEXT,
+                    last_heartbeat REAL,
+                    completed_jobs_count INTEGER
+                )
+            """)
+            conn.commit()
+    except Exception:
+        pass
+
+
+def _sync_worker_to_db(w: Dict[str, Any]):
+    try:
+        import sqlite3
+        _init_gpu_worker_db()
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO gpu_workers (
+                    worker_id, hostname, gpu_name, vram_gb, driver_version,
+                    cuda_version, isaac_sim_available, status, current_job_id,
+                    last_heartbeat, completed_jobs_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                w["worker_id"], w["hostname"], w["gpu_name"], w["vram_gb"],
+                w["driver_version"], w["cuda_version"], 1 if w["isaac_sim_available"] else 0,
+                w["status"], w["current_job_id"], w["last_heartbeat"], w["completed_jobs_count"]
+            ))
+            conn.commit()
+    except Exception:
+        pass
 
 
 class GpuWorkerBridge:
     """
     Coordinates distributed NVIDIA GPU workers with the central Diffraction Control Plane.
+    Maintains low-latency in-memory lookup synchronized with ACID SQLite persistence.
     """
 
     @staticmethod
@@ -47,6 +95,7 @@ class GpuWorkerBridge:
             "completed_jobs_count": 0,
         }
         ACTIVE_GPU_WORKERS[worker_id] = worker_info
+        _sync_worker_to_db(worker_info)
         logger.info(f"GPU Worker registered: {worker_id} ({gpu_name}, {vram_gb:.1f}GB VRAM)")
         return worker_info
 
@@ -60,6 +109,7 @@ class GpuWorkerBridge:
                 ACTIVE_GPU_WORKERS[worker_id]["status"] = "BUSY"
             else:
                 ACTIVE_GPU_WORKERS[worker_id]["status"] = "IDLE"
+            _sync_worker_to_db(ACTIVE_GPU_WORKERS[worker_id])
             return True
         return False
 
@@ -67,6 +117,31 @@ class GpuWorkerBridge:
     def list_workers() -> List[Dict[str, Any]]:
         """Returns list of online GPU workers (pruning dead workers > 60s silent)."""
         now = time.time()
+        # If empty in memory, attempt hydration from SQLite
+        if not ACTIVE_GPU_WORKERS:
+            try:
+                import sqlite3
+                _init_gpu_worker_db()
+                with sqlite3.connect(DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    cur = conn.execute("SELECT * FROM gpu_workers WHERE last_heartbeat > ?", (now - 60.0,))
+                    for row in cur.fetchall():
+                        ACTIVE_GPU_WORKERS[row["worker_id"]] = {
+                            "worker_id": row["worker_id"],
+                            "hostname": row["hostname"],
+                            "gpu_name": row["gpu_name"],
+                            "vram_gb": row["vram_gb"],
+                            "driver_version": row["driver_version"],
+                            "cuda_version": row["cuda_version"],
+                            "isaac_sim_available": bool(row["isaac_sim_available"]),
+                            "status": row["status"],
+                            "current_job_id": row["current_job_id"],
+                            "last_heartbeat": row["last_heartbeat"],
+                            "completed_jobs_count": row["completed_jobs_count"],
+                        }
+            except Exception:
+                pass
+
         active = []
         for wid, w in list(ACTIVE_GPU_WORKERS.items()):
             if now - w["last_heartbeat"] < 60.0:

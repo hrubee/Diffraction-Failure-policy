@@ -56,10 +56,14 @@ class DifferentiableRobotDynamics(nn.Module):
         initial_mu_static: float = 0.65,
         initial_latency_s: float = 0.05,
         initial_stribeck_v: float = 0.15,
+        cg_height_ratio: float = 0.35,
+        terrain_pitch_rad: float = 0.0,
         device: Optional[torch.device] = None,
     ):
         super().__init__()
         self.mass_kg = nominal_mass_kg
+        self.cg_height_ratio = cg_height_ratio
+        self.terrain_pitch_rad = terrain_pitch_rad
         self.device = device or torch.device("cpu")
 
         # Reparameterization for strictly physical positivity & constraints:
@@ -132,12 +136,19 @@ class DifferentiableRobotDynamics(nn.Module):
         raw_dv = (v_cmd - v_act) / tau
         raw_domega = (omega_cmd - omega_act) / tau
 
-        # 3. Non-linear Stribeck Friction Limit:
+        # 3. Non-linear Stribeck Friction Limit with 3D Dynamic Pitch Load Transfer:
         # mu(v) = mu_k + (mu_s - mu_k) * exp(-(v/v_s)^2)
+        # Normal load factor accounts for grade/ramp incline and inertial pitch load shift
         abs_v = torch.abs(v_act)
         v_s = self.stribeck_velocity
         friction_factor = self.mu_kinetic + (self.mu_static - self.mu_kinetic) * torch.exp(- (abs_v / v_s) ** 2)
-        max_tire_accel = friction_factor * self.GRAVITY_MS2
+        
+        # Dynamic pitch load shift on drive axle:
+        cos_pitch = math.cos(self.terrain_pitch_rad)
+        sin_pitch = math.sin(self.terrain_pitch_rad)
+        load_transfer = self.cg_height_ratio * torch.clamp(torch.abs(raw_dv) / self.GRAVITY_MS2, 0.0, 0.6)
+        dynamic_normal_factor = torch.clamp(cos_pitch - sin_pitch - load_transfer, 0.35, 1.35)
+        max_tire_accel = friction_factor * self.GRAVITY_MS2 * dynamic_normal_factor
 
         # 4. Smooth Differentiable Deceleration Clamping
         # When braking (raw_dv < 0), deceleration is physically capped by surface friction

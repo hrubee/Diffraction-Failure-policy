@@ -45,7 +45,8 @@ class EdgeTelemetryAgent:
         if timestamp_ns is None:
             timestamp_ns = time.time_ns()
 
-        size_approx = len(data) if isinstance(data, (bytes, str)) else 256
+        from edge.ring_buffer import estimate_data_size
+        size_approx = estimate_data_size(data)
         self.ring_buffer.push(topic=topic, data=data, timestamp_ns=timestamp_ns, approx_size=size_approx)
 
     def process_teleop_heartbeat(self, data: Dict[str, Any], timestamp_ns: Optional[int] = None) -> None:

@@ -206,12 +206,51 @@ class SysIDCalibrator:
         diff_obs_str = None
         if len(odom_msgs) >= 8:
             try:
+                # 7a. Resolve commanded velocity across /cmd_vel candidate channels
+                CMD_VEL_CANDIDATES = [
+                    "/cmd_vel",
+                    "/diff_drive_controller/cmd_vel",
+                    "/nav_vel",
+                    "/cmd_vel_unstamped",
+                    "/mobile_base_controller/cmd_vel",
+                ]
+                cmd_timeline = []
+                for c in CMD_VEL_CANDIDATES:
+                    if c in incident.channels and len(incident.channels[c]) > 0:
+                        for cm in incident.channels[c]:
+                            ct = cm.get("timestamp_ns", 0) / 1e9
+                            cd = cm.get("data", {})
+                            if isinstance(cd, dict):
+                                lin = cd.get("linear")
+                                if isinstance(lin, dict):
+                                    cv = float(lin.get("x", 0.0))
+                                else:
+                                    cv = float(cd.get("linear_velocity", cd.get("x", 0.0)))
+                                cmd_timeline.append((ct, cv))
+                        break
+                cmd_timeline.sort(key=lambda x: x[0])
+
                 obs_x = []
                 obs_y = []
                 obs_th = []
                 obs_v = []
                 cmd_v = []
                 ts_list = []
+                
+                # Pre-calculate baseline cruise velocity before incident trigger
+                non_zero_speeds = [
+                    float(m.get("data", {}).get("linear_velocity", 0.0))
+                    for m in odom_msgs
+                    if float(m.get("data", {}).get("linear_velocity", 0.0)) > 0.05
+                ]
+                baseline_cruise = float(np.median(non_zero_speeds)) if non_zero_speeds else 0.5
+                trig_s = 0.0
+                try:
+                    t_raw = float(incident.trigger_timestamp_ns)
+                    trig_s = t_raw / 1e9 if t_raw > 1e12 else t_raw
+                except (ValueError, TypeError):
+                    pass
+
                 for msg in odom_msgs:
                     t_val = msg.get("timestamp_ns", 0) / 1e9
                     d = msg.get("data", {})
@@ -220,9 +259,26 @@ class SysIDCalibrator:
                     obs_x.append(float(curr_p.get("x", 0.0)))
                     obs_y.append(float(curr_p.get("y", 0.0)))
                     obs_th.append(float(curr_p.get("yaw", 0.0)))
-                    obs_v.append(float(d.get("linear_velocity", 0.0)))
-                    cmd_v.append(float(d.get("commanded_velocity", d.get("linear_velocity", 0.0))))
+                    v_measured = float(d.get("linear_velocity", 0.0))
+                    obs_v.append(v_measured)
                     ts_list.append(t_val)
+
+                    # Decouple commanded velocity from measured velocity
+                    if cmd_timeline:
+                        matched_c = 0.0
+                        for ct, cv in cmd_timeline:
+                            if ct <= t_val:
+                                matched_c = cv
+                            else:
+                                break
+                        cmd_v.append(matched_c)
+                    elif "commanded_velocity" in d:
+                        cmd_v.append(float(d["commanded_velocity"]))
+                    elif trig_s > 0 and t_val >= trig_s:
+                        # After safety trigger / E-stop, commanded velocity is strictly 0.0 (Emergency Braking Command)
+                        cmd_v.append(0.0)
+                    else:
+                        cmd_v.append(baseline_cruise)
 
                 if max(obs_v) > 0.05 and len(ts_list) == len(obs_x):
                     optimizer = DifferentiablePhysicsSysID(device="cpu", max_adam_iterations=20, max_lbfgs_iterations=4)
