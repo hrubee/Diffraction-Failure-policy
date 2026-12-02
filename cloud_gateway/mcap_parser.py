@@ -260,6 +260,140 @@ class Ros2CdrDeserializer:
                     "velocity": velocities,
                 }
 
+        # 9. std_msgs/msg/String (e.g. /robot_description URDF, status strings)
+        if schema_name.endswith("String") or schema_name == "std_msgs/msg/String":
+            if len(data) >= 8:
+                slen = struct.unpack("<I", data[4:8])[0]
+                if 8 + slen <= len(data):
+                    text = data[8:8 + max(0, slen - 1)].decode("utf-8", errors="ignore")
+                    return {"data": text}
+
+        # 10. std_msgs/msg/Float32, Float64, Int32
+        if schema_name.endswith("Float32") and len(data) >= 8:
+            return {"data": float(struct.unpack("<f", data[4:8])[0])}
+        if schema_name.endswith("Float64") and len(data) >= 12:
+            idx = cls._align(4, 8)
+            if idx + 8 <= len(data):
+                return {"data": float(struct.unpack("<d", data[idx:idx + 8])[0])}
+        if schema_name.endswith("Int32") and len(data) >= 8:
+            return {"data": int(struct.unpack("<i", data[4:8])[0])}
+
+        # 11. geometry_msgs/msg/PoseStamped & PoseWithCovarianceStamped
+        if "PoseStamped" in schema_name or "PoseWithCovarianceStamped" in schema_name:
+            if len(data) >= 68:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4
+                frame_id = data[idx:idx + max(0, flen - 1)].decode("utf-8", errors="ignore")
+                idx += flen
+                idx = cls._align(idx, 8)
+                if idx + 56 <= len(data):
+                    x, y, z, qx, qy, qz, qw = struct.unpack("<7d", data[idx:idx + 56])
+                    yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+                    return {
+                        "header": {"stamp": {"sec": sec, "nanosec": nanosec}, "frame_id": frame_id},
+                        "current_pose": {"x": x, "y": y, "z": z, "yaw": yaw},
+                        "pose": {"position": {"x": x, "y": y, "z": z}, "orientation": {"x": qx, "y": qy, "z": qz, "w": qw}},
+                    }
+
+        # 12. sensor_msgs/msg/PointCloud2 (lightweight structural summary without copying full point buffer)
+        if "PointCloud2" in schema_name:
+            if len(data) >= 24:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4
+                frame_id = data[idx:idx + max(0, flen - 1)].decode("utf-8", errors="ignore")
+                idx += flen
+                idx = cls._align(idx, 4)
+                if idx + 8 <= len(data):
+                    height, width = struct.unpack("<II", data[idx:idx + 8])
+                    return {
+                        "header": {"stamp": {"sec": sec, "nanosec": nanosec}, "frame_id": frame_id},
+                        "height": height,
+                        "width": width,
+                        "point_count": height * width,
+                        "raw_bytes_len": len(data),
+                    }
+
+        # 13. sensor_msgs/msg/BatteryState
+        if "BatteryState" in schema_name:
+            if len(data) >= 44:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4
+                frame_id = data[idx:idx + max(0, flen - 1)].decode("utf-8", errors="ignore")
+                idx += flen
+                idx = cls._align(idx, 4)
+                if idx + 28 <= len(data):
+                    voltage, temperature, current, charge, capacity, design_capacity, percentage = struct.unpack(
+                        "<7f", data[idx:idx + 28]
+                    )
+                    return {
+                        "header": {"stamp": {"sec": sec, "nanosec": nanosec}, "frame_id": frame_id},
+                        "voltage": round(float(voltage), 3),
+                        "current": round(float(current), 3),
+                        "percentage": round(float(percentage), 3),
+                    }
+
+        # 14. diagnostic_msgs/msg/DiagnosticArray (CAN / hardware / safety faults)
+        if "DiagnosticArray" in schema_name:
+            if len(data) >= 24:
+                idx = 4
+                sec, nanosec = struct.unpack("<iI", data[idx:idx + 8])
+                idx += 8
+                flen = struct.unpack("<I", data[idx:idx + 4])[0]
+                idx += 4 + flen
+                idx = cls._align(idx, 4)
+                statuses = []
+                if idx + 4 <= len(data):
+                    st_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                    idx += 4
+                    for _ in range(min(st_count, 32)):
+                        if idx + 8 > len(data):
+                            break
+                        level = data[idx]
+                        idx += 1
+                        idx = cls._align(idx, 4)
+                        vals = []
+                        for _ in range(3):  # name, message, hardware_id
+                            if idx + 4 > len(data):
+                                break
+                            slen = struct.unpack("<I", data[idx:idx + 4])[0]
+                            idx += 4
+                            if idx + slen > len(data):
+                                break
+                            vals.append(data[idx:idx + max(0, slen - 1)].decode("utf-8", errors="ignore"))
+                            idx += slen
+                            idx = cls._align(idx, 4)
+                        if len(vals) >= 2:
+                            statuses.append({
+                                "level": level,
+                                "name": vals[0],
+                                "message": vals[1],
+                                "hardware_id": vals[2] if len(vals) > 2 else "",
+                            })
+                        # Skip key-value array if present
+                        if idx + 4 <= len(data):
+                            kv_count = struct.unpack("<I", data[idx:idx + 4])[0]
+                            idx += 4
+                            for _ in range(min(kv_count, 64)):
+                                for _ in range(2):
+                                    if idx + 4 > len(data):
+                                        break
+                                    klen = struct.unpack("<I", data[idx:idx + 4])[0]
+                                    idx += 4 + klen
+                                    idx = cls._align(idx, 4)
+                return {
+                    "header": {"stamp": {"sec": sec, "nanosec": nanosec}},
+                    "status": statuses,
+                }
+
         return None
 
 

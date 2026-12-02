@@ -2,21 +2,21 @@
 
 ---
 
-## Sequence 1: Targeted at VP of Engineering / Head of Autonomy
-**Subject:** Reproducing edge-case disengagements in simulation (for {{company_name}} AMR fleet)
+## Sequence 1: Targeted at VP of Engineering / Head of Autonomy (Concierge Audit Wedge)
+**Subject:** 30-second root-cause & Nav2 safety patch from your `.mcap` logs ({{company_name}})
 
 Hi {{first_name}},
 
-Quick question: when one of your autonomous forklifts or AMRs has an unhandled disengagement in the wild—like slipping on wet epoxy or getting blinded by sunlight at an open loading dock—how much senior engineering time goes into reproducing that corner case in simulation?
+Quick question: when one of your AMRs or mobile manipulators hits an unexpected E-stop, traction slip, or CAN/sensor fault in the field, how many hours of senior engineering time does it take to sift through `/rosout`, `/odom`, `/cmd_vel`, and `/diagnostics` to reconstruct what actually failed?
 
-Most robotics teams tell us it takes 2 to 3 weeks of engineer salary just to rebuild the 3D scene and try to find the failure threshold.
+We built **Diffraction** to automate that forensic loop for ROS 2 fleets:
+1. **Sub-2-second `.mcap` Triage:** Automatically correlates E-stops, `/rosout` error floods, CAN/diagnostic faults, wheel slip, and tracking divergence from raw ROS 2 CDR logs.
+2. **Differentiable Physics SysID:** Fits continuous-time dynamics (`Warp-SysID`) to recover actual floor friction ($\mu$) and actuator lag ($\tau$) from the incident telemetry.
+3. **Executable Remediation:** Outputs an ISO 3691-4 / ANSI R15.08 audit dossier plus ready-to-test **Nav2 speed filter masks & controller parameter patches**.
 
-We built **Diffraction**, a closed-loop autonomous verification platform for robotics fleets:
-1. An open-source, in-RAM daemon records the 15 seconds preceding a disengagement into an MCAP container (zero SSD wear during normal runs).
-2. Our spatial pipeline automatically converts that failure into a calibrated 3D digital twin stage.
-3. Our Adversarial Stress Engine runs 10,000 parallel physics simulations across surface friction ($\mu$) and dock glare to pinpoint the exact failure envelope and verify the firmware patch before OTA release.
+**Zero-risk offer:** Send us one anonymized `.mcap` file from a recent field disengagement. Within 24 hours, we'll send back the full root-cause timeline, calibrated physics parameters ($\mu$, $\tau$, stopping-distance margin), and a Nav2 patch tailored to that failure.
 
-Would you be open to a 15-minute technical demo showing how we turn a 10-second failure log into a verified 10,000-scenario regression suite?
+Open to sending over one sample bag this week?
 
 Best regards,  
 [Your Name]  
@@ -24,21 +24,19 @@ Founder, Diffraction Autonomous Systems
 
 ---
 
-## Sequence 2: Targeted at VP of Operations / Customer Success
-**Subject:** Slashing field disengagements & avoiding SLA downtime at {{company_name}}
+## Sequence 2: Targeted at VP of Operations / Field Engineering
+**Subject:** Cutting field disengagement triage time at {{company_name}}
 
 Hi {{first_name}},
 
-With unplanned automated warehouse downtime averaging **\$50,000 per hour**, unhandled corner-case stops are the #1 threat to customer SLA renewals and deployment milestone sign-offs.
+When an AMR freezes or triggers an emergency stop at a customer site—whether from wet epoxy flooring, dock transitions, or sensor/bus faults—field engineers often spend days trying to prove why it happened and what speed/braking limits are actually safe.
 
-When a robot freezes or hits an E-stop because of changing dock glare or wet floor conditions, the customer calls support, and field engineers struggle to prove why it happened.
+At **Diffraction**, we offer a **Turnkey Field Incident Audit**:
+* You send us 1–3 `.mcap` logs from recent field disengagements.
+* Our engine extracts the exact fault cascade, calibrates the true surface friction ($\mu$) and braking margin at the time of failure, and stress-tests the operational envelope across friction, glare, and latency bounds.
+* We deliver an executive **Safety Audit Report** and drop-in **Nav2 speed/deceleration limits** your team can deploy immediately.
 
-At **Diffraction**, we offer a turnkey **Physical AI Safety Audit**:
-* You send us your 3 worst real-world field disengagement logs.
-* We reconstruct the exact 3D incident site and subject your navigation policy to 25,000 parallel adversarial stress-tests in our simulation harness.
-* We deliver an executive **Safety Certification Report** showing the exact operational boundaries (minimum safe surface friction, maximum tolerable glare, and recommended braking distances) to protect your customer relationships.
-
-Are you free for 10 minutes this Thursday afternoon to see a sample audit report?
+Are you free for 10 minutes this Thursday to walk through a real audit report generated from a 254 MB ROS 2 TIAGo failure log?
 
 Best regards,  
 [Your Name]  
@@ -47,20 +45,18 @@ Founder, Diffraction Autonomous Systems
 ---
 
 ## Sequence 3: Targeted at Director of Systems Safety & Compliance
-**Subject:** De-risking ANSI/RIA R15.08 and ISO 3691-4 site verification
+**Subject:** Automating ANSI/RIA R15.08 & ISO 3691-4 stopping-distance audits
 
 Hi {{first_name}},
 
-As your fleet scales across new brownfield customer facilities, the burden of site-specific risk assessments under **ANSI/RIA R15.08 Part 2** and **ISO 3691-4** stopping-distance verification is likely consuming significant testing budget.
+As your fleet deploys into new brownfield facilities, verifying stopping-distance margins under **ISO 3691-4** and site-specific risk bounds under **ANSI/RIA R15.08 Part 2** across changing floor friction and lighting conditions is a major engineering bottleneck.
 
-Physical testing with agencies like TÜV or UL often costs \$50k–\$100k+ per platform because demonstrating stopping distances across varying floor friction and ambient lighting requires physical track hours.
+We built an automated telemetry-to-compliance verification engine:
+* Ingests your robot's ROS 2 `.mcap` telemetry (and URDF kinematics) to calibrate real-world friction ($\mu$), actuator latency ($\tau$), and wheel slip.
+* Maps the safe operational envelope and failure frontier using Quality-Diversity (MAP-Elites) search over friction, glare, latency, and payload mass.
+* Generates machine-readable JSON/HTML compliance dossiers and CBF-QP / Nav2 velocity-derating configurations mapped directly to ISO 3691-4 & ANSI R15.08 clauses.
 
-We built an automated pre-certification simulation engine:
-* Ingests your robot's URDF and telemetry into our headless parallel verification cluster.
-* Evaluates dynamic braking zones and personnel detection across 150+ surface friction ($\mu \in [0.12, 1.15]$) and lighting permutations.
-* Produces an automated compliance envelope and failure boundary map that directly satisfies regulatory risk assessment criteria.
-
-Could I send over a sample audit report from an industrial AMR test run to see if this could save your team testing cycles on upcoming site deployments?
+Could I send over a sample audit dossier from a real industrial robot log to see if it fits your team's site sign-off workflow?
 
 Best regards,  
 [Your Name]  
